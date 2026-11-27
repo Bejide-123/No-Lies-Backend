@@ -1,0 +1,33 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// model Room {
+//   code      String   @id
+//   state     Json
+//   createdAt DateTime @default(now())
+//   updatedAt DateTime @updatedAt
+// }
+
+enum Rating {
+  GENERAL
+  ADULT
+}
+
+model Question {
+  id        String   @id            // stable ids like "mlt-01", set by the seed
+  mode      String                  // ModeId, validated in code
+  text      String
+  options   String[]                // Would You Rather and Rank It
+  rating    Rating   @default(GENERAL)
+  tags      String[]                // "campus", "naija", "relationships"
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  @@index([mode, rating, active])
+}

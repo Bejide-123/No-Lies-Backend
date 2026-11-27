@@ -1,0 +1,11 @@
+.neon
+.env
+.env.*
+!.env.example
+.agents/
+.claude/
+.cursor/
+.devin/
+dist/
+src/generated/prisma/
+node_modules/
