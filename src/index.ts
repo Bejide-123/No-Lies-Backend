@@ -8,13 +8,18 @@ import { registerHandlers } from './handlers';
 import { loadQuestionBank } from './questionBank';
 
 const PORT = Number(process.env.PORT) || 3000;
-// Comma-separated list allowed, e.g. "http://localhost:3001,https://nolies.app"
-const ORIGINS = (process.env.CLIENT_URL || 'http://localhost:3001')
-  .split(',')
-  .map((s) => s.trim());
+const allowedOrigins = [
+  'https://no-lies.vercel.app',
+  'http://localhost:3001',
+  ...(process.env.CLIENT_URL || '')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean),
+];
+const corsOptions = { origin: allowedOrigins };
 
 const app = express();
-app.use(cors({ origin: ORIGINS }));
+app.use(cors(corsOptions));
 app.get('/health', async (_req, res) => {
   try {
     await prisma.$queryRaw`SELECT 1`;
@@ -26,7 +31,7 @@ app.get('/health', async (_req, res) => {
 });
 
 const httpServer = createServer(app);
-const io = new Server(httpServer, { cors: { origin: ORIGINS } });
+const io = new Server(httpServer, { cors: corsOptions });
 
 io.on('connection', (socket) => registerHandlers(io, socket));
 
