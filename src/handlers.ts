@@ -1,6 +1,13 @@
 import { randomUUID } from 'crypto';
 import type { Server, Socket } from 'socket.io';
-import { checkProgress, nextRound, skipQuestion, startGame, submitAnswer } from './engine';
+import {
+  checkProgress,
+  nextRound,
+  skipQuestion,
+  startGame,
+  submitAnswer,
+  submitCollect,
+} from './engine';
 import {
   EMPTY_ROOM_TTL_MS,
   GRACE_MS,
@@ -217,6 +224,14 @@ export function registerHandlers(io: Server, socket: Socket) {
     ack(error ? { ok: false, error } : { ok: true });
   });
 
+  // Collection stage: a player hands in their confession / three statements
+  socket.on('collect:submit', (input: unknown, ack: Ack = noop) => {
+    const c = ctx(socket);
+    if (!c) return ack({ ok: false, error: 'Not in a room.' });
+    const error = submitCollect(c.room, c.player, input, () => broadcast(io, c.room));
+    ack(error ? { ok: false, error } : { ok: true });
+  });
+
   // Host: next question
   socket.on('host:next', (_payload: unknown, ack: Ack = noop) => {
     const c = ctx(socket);
@@ -247,6 +262,38 @@ export function registerHandlers(io: Server, socket: Socket) {
       emoji: payload.emoji,
       playerId: c.player.id,
     });
+  });
+
+  // Any room member can return a finished game to its lobby.
+  socket.on('room:return-to-lobby', (_payload: unknown, ack: Ack = noop) => {
+    const c = ctx(socket);
+    if (!c) return ack({ ok: false, error: 'Not in a room.' });
+    if (c.room.phase === 'LOBBY') {
+      ack({ ok: true });
+      broadcast(io, c.room);
+      return;
+    }
+    if (c.room.phase !== 'SUMMARY')
+      return ack({ ok: false, error: 'The game is not finished yet.' });
+
+    if (c.room.phaseTimer) clearTimeout(c.room.phaseTimer);
+    delete c.room.phaseTimer;
+    delete c.room.phaseEndsAt;
+    delete c.room.lastResult;
+    delete c.room.round;
+    c.room.phase = 'LOBBY';
+    c.room.history = [];
+    c.room.scores = Object.fromEntries(
+      [...c.room.players.keys()].map((playerId) => [playerId, 0])
+    );
+    c.room.targetCounts = {};
+    c.room.deck = [];
+    c.room.deckIndex = 0;
+    c.room.totalRounds = 0;
+    for (const player of c.room.players.values()) player.isSpectator = false;
+
+    ack({ ok: true });
+    broadcast(io, c.room);
   });
 
   socket.on('room:leave', (_payload: unknown, ack: Ack = noop) => {

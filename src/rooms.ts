@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'crypto';
 import { generateCode } from './codes';
-import type { BankQuestion } from './questionBank';
+import type { DeckItem } from './questionBank';
 import type {
   ModeId,
   Phase,
@@ -58,13 +58,16 @@ export interface PlayerRecord extends Player {
 
 export interface ServerRound {
   index: number;
-  question: BankQuestion;
+  question: DeckItem;
   modeId: ModeId;
   prompt: string;
   scoring: ScoringRule;
   steps: Step[];
   stepIndex: number;
   submissions: Record<string, Submission>;
+  previous: Record<string, Submission>[]; // answers from earlier steps of this round
+  targetId?: string;
+  owners?: string[]; // judge-step option index -> who wrote that guess (server only)
 }
 
 export interface Room {
@@ -73,11 +76,18 @@ export interface Room {
   phase: Phase;
   config: RoomConfig;
   players: Map<string, PlayerRecord>;
+  targetCounts: Record<string, number>;
   phaseEndsAt?: number;
   scores: Record<string, number>;
   history: RoundResult[];
   lastResult?: RoundResult;
-  deck: BankQuestion[];
+  deck: DeckItem[];
+  collectNeeds: ('WHO_SAID_IT' | 'TWO_TRUTHS')[];
+  collected: {
+    confessions: Record<string, string>;
+    twoTruths: Record<string, { statements: string[]; lieIndex: number }>;
+  };
+  collectPrompts: { WHO_SAID_IT?: string[]; TWO_TRUTHS?: string[] };
   deckIndex: number;
   totalRounds: number;
   round?: ServerRound;
@@ -171,9 +181,13 @@ export function createRoom(hostName: string, config?: Partial<RoomConfig>) {
     phase: 'LOBBY',
     config: sanitizeConfig(config),
     players: new Map(),
+    targetCounts: {},
     scores: {},
     history: [],
     deck: [],
+    collectNeeds: [],
+    collected: { confessions: {}, twoTruths: {} },
+    collectPrompts: {},
     deckIndex: 0,
     totalRounds: 0,
     createdAt: Date.now(),
@@ -212,6 +226,14 @@ export const connectedPlayers = (room: Room) =>
 export const activePlayers = (room: Room) =>
   connectedPlayers(room).filter((p) => !p.isSpectator);
 
+export function collectDoneFor(room: Room, playerId: string): boolean {
+  return room.collectNeeds.every((m) =>
+    m === 'WHO_SAID_IT'
+      ? !!room.collected.confessions[playerId]
+      : !!room.collected.twoTruths[playerId]
+  );
+}
+
 // Longest-connected active player becomes the new host.
 export function transferHost(room: Room) {
   const next = activePlayers(room)
@@ -240,6 +262,14 @@ const publicPlayer = (p: PlayerRecord): Player => ({
 });
 
 export function toView(room: Room, meId: string): RoomView {
+  const r = room.round;
+  // Who Said It stays anonymous until reveal; only its author sees their identity.
+  const hideAuthor =
+    !!r &&
+    r.modeId === 'WHO_SAID_IT' &&
+    r.targetId !== meId &&
+    (room.phase === 'ROUND_INTRO' || room.phase === 'STEP_ACTIVE');
+
   return {
     code: room.code,
     meId,
@@ -250,17 +280,26 @@ export function toView(room: Room, meId: string): RoomView {
       .sort((a, b) => a.joinedAt - b.joinedAt)
       .map(publicPlayer),
     totalRounds: room.totalRounds || room.config.rounds,
-    ...(room.round && {
+    ...(r && {
       round: {
-        index: room.round.index,
-        modeId: room.round.modeId,
-        prompt: room.round.prompt,
-        scoring: room.round.scoring,
-        steps: room.round.steps,
-        stepIndex: room.round.stepIndex,
-        submittedPlayerIds: Object.keys(room.round.submissions),
-        ...(room.round.submissions[meId] !== undefined
-          ? { mySubmission: room.round.submissions[meId] }
+        index: r.index,
+        modeId: r.modeId,
+        prompt: r.prompt,
+        scoring: r.scoring,
+        steps: hideAuthor
+          ? r.steps.map((step) => {
+              const visibleStep = { ...step };
+              delete visibleStep.targetPlayerId;
+              return { ...visibleStep, who: 'ALL' as const };
+            })
+          : r.steps,
+        stepIndex: r.stepIndex,
+        submittedPlayerIds: hideAuthor
+          ? [...Object.keys(r.submissions), ...(r.targetId ? [r.targetId] : [])]
+          : Object.keys(r.submissions),
+        ...(!hideAuthor && r.targetId !== undefined && { targetId: r.targetId }),
+        ...(r.submissions[meId] !== undefined
+          ? { mySubmission: r.submissions[meId] }
           : {}),
       },
     }),
@@ -273,5 +312,22 @@ export function toView(room: Room, meId: string): RoomView {
           : room.lastResult,
     }),
     history: room.history,
+    ...(room.phase === 'COLLECT' && {
+      collect: {
+        needs: room.collectNeeds,
+        prompts: room.collectPrompts,
+        doneIds: [...room.players.values()]
+          .filter((p) => collectDoneFor(room, p.id))
+          .map((p) => p.id),
+        mine: {
+          ...(room.collected.confessions[meId] !== undefined && {
+            confession: room.collected.confessions[meId],
+          }),
+          ...(room.collected.twoTruths[meId] !== undefined && {
+            twoTruths: room.collected.twoTruths[meId],
+          }),
+        },
+      },
+    }),
   };
 }

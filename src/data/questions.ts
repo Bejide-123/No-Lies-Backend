@@ -1,4 +1,5 @@
 import type { ModeId } from '../shared';
+import { EXTRA } from './extra';
 
 /*
   HOW TO EDIT THIS FILE
@@ -609,7 +610,7 @@ export function buildQuestions(): SeedQuestion[] {
 
   for (const bank of BANK) {
     let n = 0;
-    for (const [tag, lines] of bank.groups) {
+    for (const [tag, lines] of [...bank.groups, ...(EXTRA[bank.mode] ?? [])]) {
       for (const raw of lines) {
         n++;
         let line = raw.trim();
